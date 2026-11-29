@@ -80,6 +80,17 @@ source = Path(polychord.get_path(str(packages)))
 if not download_github_release(str(packages / "code"),
                                polychord._pc_repo_name, polychord._pc_repo_version):
     raise SystemExit("PolyChord download failed")
+# PolyChord 1.20.1 has an invalid runtime format for the .stats file (missing
+# comma before " (Still Active)"); newer gfortran aborts once clusters appear.
+# Apply the upstream fix.
+read_write = source / "src" / "polychord" / "read_write.F90"
+text = read_write.read_text()
+bad, good = '", A, """ (Still Active)""', '", A, ","" (Still Active)""'
+if bad in text:
+    read_write.write_text(text.replace(bad, good))
+    print("Patched PolyChord read_write.F90 stats-file format")
+elif good not in text:
+    raise SystemExit("Could not find PolyChord stats format line to patch")
 env = dict(os.environ, PWD=str(source))
 # PolyChord detects GNU compilers by looking for the unprefixed gfortran name.
 # Conda's actual compiler names may be x86_64-conda-linux-gnu-*.
