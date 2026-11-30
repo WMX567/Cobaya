@@ -1,6 +1,6 @@
 # Run on CARC
 
-Run everything from `/scratch1/mengxiwu/Cobaya`.
+Run everything from the `home directory of the project`.
 
 ## 1. Install (once)
 
