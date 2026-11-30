@@ -80,21 +80,29 @@ source = Path(polychord.get_path(str(packages)))
 if not download_github_release(str(packages / "code"),
                                polychord._pc_repo_name, polychord._pc_repo_version):
     raise SystemExit("PolyChord download failed")
-# PolyChord 1.20.1 builds two invalid runtime formats for the .stats file
-# (missing commas); newer gfortran aborts when writing them during sampling.
-read_write = source / "src" / "polychord" / "read_write.F90"
-text = read_write.read_text()
-fixes = [
-    ('", A, """ (Still Active)""', '", A, ","" (Still Active)""'),
-    ('""   (""",I0,"F8.2 "" per slice', '""   ("",",I0,"F8.2,"" per slice'),
-]
-for bad, good in fixes:
-    if bad in text:
-        text = text.replace(bad, good)
-    elif good not in text:
-        raise SystemExit("Could not find PolyChord stats format line to patch: " + bad)
-read_write.write_text(text)
-print("Patched PolyChord read_write.F90 stats-file formats (2 fixes)")
+# PolyChord 1.20.1 builds four invalid runtime formats (missing commas) for the
+# .stats file and screen feedback; newer gfortran aborts on them while sampling.
+# These are all such formats fixed upstream (checked against 1.22.3).
+fixes = {
+    "read_write.F90": [
+        ('", A, """ (Still Active)""', '", A, ","" (Still Active)""'),
+        ('""   (""",I0,"F8.2 "" per slice', '""   ("",",I0,"F8.2,"" per slice'),
+    ],
+    "feedback.f90": [
+        ('""   (""",I0,"F15.2 "" per slice', '""   ("",",I0,"F15.2,"" per slice'),
+        ('F5.2"" (still evaluating)', 'F5.2,"" (still evaluating)'),
+    ],
+}
+for name, replacements in fixes.items():
+    path = source / "src" / "polychord" / name
+    text = path.read_text()
+    for bad, good in replacements:
+        if bad in text:
+            text = text.replace(bad, good)
+        elif good not in text:
+            raise SystemExit(f"Could not find PolyChord format to patch in {name}: {bad}")
+    path.write_text(text)
+print("Patched PolyChord runtime formats (4 fixes in read_write.F90, feedback.f90)")
 env = dict(os.environ, PWD=str(source))
 # PolyChord detects GNU compilers by looking for the unprefixed gfortran name.
 # Conda's actual compiler names may be x86_64-conda-linux-gnu-*.
