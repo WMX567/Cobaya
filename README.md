@@ -1,23 +1,23 @@
 # Run on CARC
 
-Run all commands from `/scratch1/mengxiwu/Cobaya`.
+Run everything from `/scratch1/mengxiwu/Cobaya`.
 
-## 1. Install the environment once
-
-```bash
-cd /scratch1/mengxiwu/Cobaya
-bash emulator_bridge/create_env_carc.sh
-```
-
-This installs the Python requirements and serial PolyChord. If interrupted:
+## 1. Install (once)
 
 ```bash
-bash emulator_bridge/create_env_carc.sh --resume
+bash emulator_bridge/create_env_carc.sh            # add --resume if interrupted
 ```
 
-## 2. Activate the environment and set paths
+This creates the `cobaya-emulator` env and builds serial PolyChord 1.20.1 with
+four format-string fixes needed by newer gfortran (the build prints
+`Patched PolyChord runtime formats (4 fixes ...)`). Then, after step 2, install
+the likelihood data once:
 
-Run this in each new submission terminal:
+```bash
+bash emulator_bridge/install_data_carc.sh
+```
+
+## 2. Set up each terminal
 
 ```bash
 unset LD_PRELOAD
@@ -25,58 +25,54 @@ conda activate cobaya-emulator
 export COBAYA_CONDA_ENV=cobaya-emulator
 export COBAYA_PYTHON="$CONDA_PREFIX/bin/python"
 export COBAYA_SAMPLER=polychord
-
-# Replace with the directory containing your TT, EE, TE, and PhiPhi folders.
-export COBAYA_MODELS=/absolute/path/to/models
+export COBAYA_MODELS=/real/path/to/models     # not a placeholder
 ```
 
-Each spectrum folder must contain `0_3000/best.pt`, `3000_6000/best.pt`, and
-`6000_9000/best.pt`. Keep the Emulator project at `../Emulator`, or set
-`EMULATOR_DIR` to its absolute path.
-
-## 3. Verify dependencies and install data
-
-If dependencies are missing, install the complete requirements in the active
-environment:
+`$COBAYA_MODELS` must contain `{TT,EE,TE,PhiPhi}/{0_3000,3000_6000,6000_9000}/best.pt`:
 
 ```bash
-python -m pip install -r emulator_bridge/requirements.txt
-python -m pip check
-python -c "import yaml, numpy, scipy, pandas, getdist, portalocker, torch, act_dr6_cmbonly, cobaya; print('Imports OK')"
+ls "$COBAYA_MODELS"/{TT,EE,TE,PhiPhi}/{0_3000,3000_6000,6000_9000}/best.pt
 ```
 
-Verify PolyChord and install likelihood data:
+The Emulator project is expected at `../Emulator`; otherwise set `EMULATOR_DIR`.
+
+## 3. Rebuild PolyChord (after updating the install script)
 
 ```bash
-export COBAYA_NOMPI=1
-python -m cobaya install polychord \
-  -p "$PWD/emulator_bridge/packages" --no-set-global --test
-bash emulator_bridge/install_data_carc.sh
+export POLYCHORD_CC=$CC POLYCHORD_CXX=$CXX POLYCHORD_FC=$FC
+bash emulator_bridge/install_polychord_carc.sh
 ```
 
-## 4. Submit all three datasets
+## 4. Submit
 
 ```bash
-sbatch emulator_bridge/submit_carc.sh all
-# If an allocation account is required:
-# sbatch --account=YOUR_ACCOUNT emulator_bridge/submit_carc.sh all
+bash emulator_bridge/submit_carc.sh all        # planck, act, act_planck
+# bash emulator_bridge/submit_carc.sh all --account=YOUR_ACCOUNT
 ```
 
-This submits Planck, ACT, and ACT + Planck as separate PolyChord jobs, each with
-a **10-hour limit**. To run one dataset, replace `all` with `planck`, `act`, or
-`act_planck`.
+Each dataset runs as its own 10-hour job. Replace `all` with `planck`, `act`
+or `act_planck` to submit one. Sampler settings live in
+`emulator_bridge/configs/<dataset>_polychord.yaml`.
 
-Edit sampler settings in `emulator_bridge/configs/<dataset>_polychord.yaml`.
-
-## 5. Check results or resume
+## 5. Monitor, resume, restart
 
 ```bash
 squeue --me
-ls -lt emulator_bridge/logs/
-tail -f emulator_bridge/logs/planck-JOBID.out
+tail -f emulator_bridge/logs/<dataset>-JOBID.out
 ```
 
-Results are saved under `emulator_bridge/chains/<dataset>_polychord*`.
-After a timeout, resubmit the same command to resume from saved state. Do not
-change the model files, priors, or output prefix when resuming, or submit a
-duplicate job while the original is still running.
+Results go to `emulator_bridge/chains/<dataset>_polychord*`.
+
+- **Resume** after a timeout: resubmit the same command with the same
+  `COBAYA_MODELS` and `EMULATOR_DIR`. Changing either gives
+  `Old and new run information not compatible!`.
+- **Restart from scratch** (cancel running jobs first):
+
+  ```bash
+  rm -rf emulator_bridge/chains/{planck,act,act_planck}_polychord*
+  ```
+
+- Or keep old results and write to a new prefix: `export COBAYA_RUN_TAG=v2`.
+
+`low EE multipole out of range, rejecting point` warnings are expected for
+extreme prior draws (high `tau_reio` / `A_s`) and are harmless.
