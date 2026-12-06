@@ -3,13 +3,14 @@
 #
 # Usage: bash emulator_bridge/submit_class_carc.sh [planck|act|act_planck|all] [sbatch options...]
 #
-# Default: MCMC, COBAYA_NCHAINS (4) independent chains as a Slurm job array, each
-#   with COBAYA_CLASS_CPUS (16) OpenMP threads for CLASS, 48 h per allocation,
-#   automatic checkpoint + requeue until converged (R-1 < 0.02). The proposal starts
-#   from the emulator posterior covariance (emulator_bridge/chains/<dataset>_polychord).
+# Default: one serial PolyChord job with COBAYA_CLASS_CPUS (4) OpenMP threads for
+#   CLASS, 48 h per allocation; resubmit the same command to resume from the native
+#   resume files. Output: emulator_bridge/chains/<dataset>_class_polychord.*
+# COBAYA_SAMPLER=mcmc: COBAYA_NCHAINS (4) independent MCMC chains as a Slurm job
+#   array (same CPUs each), automatic checkpoint + requeue until R-1 < 0.02. The
+#   proposal starts from the emulator posterior covariance
+#   (emulator_bridge/chains/<dataset>_polychord).
 #   Output: emulator_bridge/chains/<dataset>_class_mcmc_c{1..N}.*
-# COBAYA_SAMPLER=polychord: one serial PolyChord job (very many CLASS calls; resubmit
-#   the same command to resume). Output: emulator_bridge/chains/<dataset>_class_polychord.*
 set -euo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 export COBAYA_DIR="$PROJECT_DIR"
@@ -28,8 +29,8 @@ case "$DATASET" in
     all) DATASETS=(planck act act_planck) ;;
     *) echo "Usage: bash emulator_bridge/submit_class_carc.sh [planck|act|act_planck|all] [sbatch options...]" >&2; exit 2 ;;
 esac
-SAMPLER="${COBAYA_SAMPLER:-mcmc}"
-CPUS="${COBAYA_CLASS_CPUS:-16}"
+SAMPLER="${COBAYA_SAMPLER:-polychord}"
+CPUS="${COBAYA_CLASS_CPUS:-4}"
 NCHAINS="${COBAYA_NCHAINS:-4}"
 mkdir -p -- "$PROJECT_DIR/emulator_bridge/logs"
 for dataset in "${DATASETS[@]}"; do

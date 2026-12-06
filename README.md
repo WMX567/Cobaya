@@ -88,17 +88,16 @@ the likelihood's lmax + 500). Set up each terminal as in step 2, then:
 # CosmoCLASS itself is not modified):
 COSMOCLASS_DIR=/scratch1/mengxiwu/CosmoCLASS bash emulator_bridge/build_classy_carc.sh
 
-# Submit: 4 independent MCMC chains (job array), 16 threads each, auto-requeue
-# every 48 h until R-1 < 0.02:
+# Submit: one PolyChord job, 4 CPUs (OpenMP threads for CLASS), 48 h.
+# After a timeout, resubmit the same command to resume.
 bash emulator_bridge/submit_class_carc.sh planck
 ```
 
-- The MCMC proposal starts from the emulator posterior covariance in
-  `emulator_bridge/chains/<dataset>_polychord.1.txt`. Copy the emulator chains
-  there first (or set `COBAYA_COVMAT_FROM=<chain root>`).
-- Output: `emulator_bridge/chains/<dataset>_class_mcmc_c{1..4}.*`; logs
-  `emulator_bridge/logs/class-<dataset>-JOB_TASK.out`.
-- Options: `COBAYA_NCHAINS` (4), `COBAYA_CLASS_CPUS` (16),
-  `COBAYA_SAMPLER=polychord` (single serial PolyChord job; usually too slow with CLASS).
+- Output: `emulator_bridge/chains/<dataset>_class_polychord.*`; logs
+  `emulator_bridge/logs/class-pc-<dataset>-JOBID.out`.
+- Options: `COBAYA_CLASS_CPUS` (4), `COBAYA_SAMPLER=mcmc` (`COBAYA_NCHAINS`
+  independent chains as a job array, default 4, auto-requeue until R-1 < 0.02,
+  proposal from the emulator covariance in
+  `emulator_bridge/chains/<dataset>_polychord.1.txt` or `COBAYA_COVMAT_FROM`).
 - Plot (CLASS is overlaid automatically as dashed red lines):
   `python emulator_bridge/plot_triangle.py --chains emulator_bridge/chains --datasets planck`
