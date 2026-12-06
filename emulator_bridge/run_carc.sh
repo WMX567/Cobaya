@@ -51,13 +51,26 @@ export NUMEXPR_NUM_THREADS="$OMP_NUM_THREADS"
 export PYTHONUNBUFFERED=1
 export PYTHONFAULTHANDLER=1
 
-CONFIG="$PROJECT_DIR/emulator_bridge/configs/${DATASET}_mcmc.yaml"
+# COBAYA_THEORY=class runs exact CLASS-PT spectra instead of the emulator.
+THEORY="${COBAYA_THEORY:-emulator}"
+case "$THEORY" in
+    emulator) KIND="" ;;
+    class) KIND="_class" ;;
+    *) echo "COBAYA_THEORY must be emulator or class" >&2; exit 2 ;;
+esac
+CONFIG="$PROJECT_DIR/emulator_bridge/configs/${DATASET}${KIND}_mcmc.yaml"
 TAG="${COBAYA_RUN_TAG:-}"
 if [[ -n "$TAG" && ! "$TAG" =~ ^[a-zA-Z0-9_-]+$ ]]; then
     echo "COBAYA_RUN_TAG may contain only letters, digits, underscores and hyphens." >&2
     exit 2
 fi
-PREFIX="${COBAYA_CHAINS_DIR:-$PROJECT_DIR/emulator_bridge/chains}/${DATASET}_mcmc${TAG:+_$TAG}"
+CHAINS_DIR="${COBAYA_CHAINS_DIR:-$PROJECT_DIR/emulator_bridge/chains}"
+# Each task of a Slurm job array is an independent chain with its own prefix and seed.
+CHAIN="${SLURM_ARRAY_TASK_ID:+_c$SLURM_ARRAY_TASK_ID}"
+PREFIX="$CHAINS_DIR/${DATASET}${KIND}_mcmc${TAG:+_$TAG}${CHAIN}"
+if [[ -z "${COBAYA_SEED:-}" && -n "${SLURM_ARRAY_TASK_ID:-}" ]]; then
+    COBAYA_SEED=$((42 + SLURM_ARRAY_TASK_ID))
+fi
 PACKAGES="${COBAYA_PACKAGES_PATH:-$PROJECT_DIR/emulator_bridge/packages}"
 mkdir -p -- "$(dirname -- "$PREFIX")"
 [[ -f "$CONFIG" ]] || { echo "Missing config: $CONFIG" >&2; exit 2; }
@@ -66,6 +79,10 @@ COMMAND=("$ENV_PYTHON" -u -m emulator_bridge.carc_runner "$CONFIG"
     --models-path "${COBAYA_MODELS:-$PROJECT_DIR/emulator_bridge/models}"
     --emulator-path "${EMULATOR_DIR:-$PROJECT_DIR/../Emulator}")
 if [[ -n "${COBAYA_SEED:-}" ]]; then COMMAND+=(--seed "$COBAYA_SEED"); fi
+if [[ "$THEORY" == class ]]; then
+    COMMAND+=(--class-dir "${CLASS_DIR:-$PROJECT_DIR/emulator_bridge/class_build/class_public}"
+        --covmat-from "${COBAYA_COVMAT_FROM:-$CHAINS_DIR/${DATASET}_polychord}")
+fi
 
 STOP_NOTICE=0
 RUN_PID=""
@@ -85,7 +102,7 @@ on_cancel() {
 }
 trap on_notice USR1
 trap on_cancel TERM INT
-echo "Dataset: $DATASET; output: $PREFIX; Python: $ENV_PYTHON"
+echo "Dataset: $DATASET; theory: $THEORY; output: $PREFIX; Python: $ENV_PYTHON"
 echo "Job: ${SLURM_JOB_ID:-local}; restart: ${SLURM_RESTART_COUNT:-0}"
 "${COMMAND[@]}" &
 RUN_PID=$!

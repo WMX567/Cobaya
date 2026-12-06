@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -181,3 +182,83 @@ class SegmentedEmulator(ClassClProvider):
                 raise ValueError(f"Nonfinite emulator prediction: {key}")
             state["Cl"][key] = np.concatenate(([0.0, 0.0], values))
 
+
+
+class CosmoClass(ClassClProvider):
+    """Exact CLASS-PT (self-interacting neutrino) spectra, set up as in CosmoCLASS/call_class.py.
+
+    The settings below copy the ones used to generate the emulator training set, so a
+    CLASS chain differs from the emulator chain only by the emulator's approximation.
+    """
+
+    # CosmoCLASS/class_public directory whose python/ folder holds a classy built for this env.
+    class_dir: str = str(ROOT.parent / "CosmoCLASS" / "class_public")
+    # None: requested lmax + lensing margin; training used 11000 (much slower, same low-ell C_l).
+    l_max_scalars: Optional[int] = None
+    lensing_margin: int = 500
+    extra_args: dict = {}
+    input_params = SegmentedEmulator.input_params
+    class_names = {"ln_A_s_1e10": "ln10^{10}A_s"}
+    # Mirrors CosmoCLASS/call_class.py PARAMS (fixed, non-sampled part).
+    base_args = {
+        "output": "tCl,pCl,lCl", "lensing": "yes", "N_ncdm": 1,
+        "gauge": "synchronous", "accurate_lensing": 1,
+        "k_max_tau0_over_l_max": 15.0, "perturb_sampling_stepsize": 0.05,
+    }
+
+    def initialize(self):
+        super().initialize()
+        import sys
+
+        class_dir = Path(self.class_dir).resolve()
+        python_dir = class_dir / "python"
+        if not python_dir.is_dir():
+            raise FileNotFoundError(f"No CLASS python folder in {class_dir}")
+        # Prefer the extension built in this tree over any installed classy.
+        sys.path.insert(0, str(python_dir))
+        import classy
+
+        if Path(classy.__file__).resolve().parent != python_dir:
+            raise ImportError(f"Imported {classy.__file__}, expected classy from {python_dir}")
+        self.log.info("Using classy: %s", classy.__file__)
+        self._classy = classy
+        self._cosmo = classy.Class()
+        files = {
+            "sBBN file": "bbn/sBBN_2017.dat",
+            "interacting_Cl_file_syn": "neutrinos_collision_terms/Coll_integrals_5_qbins.dat",
+            "interacting_Cl_file_new": "neutrinos_collision_terms/Coll_integrals_11_qbins.dat",
+            "interacting_alphal_file": "neutrinos_collision_terms/Massless_alpha_l.dat",
+        }
+        self._fixed = dict(self.base_args)
+        for key, relative in files.items():
+            path = class_dir / relative
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing CLASS data file: {path}")
+            self._fixed[key] = str(path)
+        self._fixed.update(self.extra_args or {})
+
+    def calculate(self, state, want_derived=True, **params_values_dict):
+        lmax = max(self._requested.values())
+        l_max = int(self.l_max_scalars or lmax + self.lensing_margin)
+        args = {**self._fixed, "l_max_scalars": l_max}
+        args.update({self.class_names.get(p, p): float(params_values_dict[p])
+                     for p in self.input_params})
+        cosmo = self._cosmo
+        try:
+            cosmo.set(args)
+            cosmo.compute()
+            cls = cosmo.lensed_cl(lmax)
+        except self._classy.CosmoComputationError as exc:
+            self.log.debug("CLASS failed; rejecting point: %s", exc)
+            return False
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        ell = np.asarray(cls["ell"][2:], dtype=int)
+        self._store(state, {"ell": ell, **{k: np.asarray(cls[k][2:], dtype=float)
+                                           for k in self._requested}})
+
+    def close(self, *args):
+        if getattr(self, "_cosmo", None) is not None:
+            self._cosmo.struct_cleanup()
+            self._cosmo.empty()

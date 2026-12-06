@@ -38,4 +38,4 @@ export PYTHONUNBUFFERED=1
 export PYTHONFAULTHANDLER=1
 # PolyChord uses native resume files, not the MCMC checkpoint/signal callback.
 # Resubmit the same command after a timeout to resume from saved state.
-exec "$ENV_PYTHON" -u -m emulator_bridge.polychord_runner "${1:-planck}"
+exec "$ENV_PYTHON" -u -m emulator_bridge.polychord_runner "${1:-planck}" --theory "${COBAYA_THEORY:-emulator}"

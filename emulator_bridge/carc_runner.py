@@ -26,6 +26,29 @@ def check_stop(sampler):
         print("Samples and checkpoint saved; stopping for resubmission.", flush=True)
 
 
+def write_covmat(root, params, path):
+    """Weighted covariance of the sampled parameters in <root>.*.txt (Cobaya format)."""
+    import glob
+
+    import numpy as np
+
+    files = sorted(glob.glob(f"{root}.[0-9]*.txt"))
+    if not files:
+        print(f"No chains at {root}; using the config proposal widths.", flush=True)
+        return None
+    with open(files[0]) as f:
+        header = f.readline().lstrip("#").split()
+    data = np.vstack([np.loadtxt(f, ndmin=2) for f in files])
+    sampled = [p for p, v in params.items() if isinstance(v, dict) and "prior" in v]
+    names = [p for p in sampled if p in header]
+    x = data[:, [header.index(p) for p in names]]
+    cov = np.atleast_2d(np.cov(x, rowvar=False, aweights=data[:, header.index("weight")]))
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(path, cov, header=" ".join(names))
+    print(f"Proposal covariance from {len(files)} file(s) of {root}: {path}", flush=True)
+    return str(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
@@ -34,6 +57,9 @@ def main():
     parser.add_argument("--models-path")
     parser.add_argument("--emulator-path")
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--class-dir", help="class_public folder with a classy built for this env")
+    parser.add_argument("--covmat-from", help="Chain root (e.g. an emulator run) whose posterior "
+                        "covariance seeds the MCMC proposal; ignored if its files are missing")
     args = parser.parse_args()
     signal.signal(signal.SIGUSR1, request_stop)
 
@@ -59,6 +85,12 @@ def main():
             if args.emulator_path:
                 settings["emulator_path"] = args.emulator_path
             info["theory"][name] = settings
+        if name.endswith("CosmoClass") and args.class_dir:
+            info["theory"][name] = {**(settings or {}), "class_dir": args.class_dir}
+    if args.covmat_from and not options.get("covmat"):
+        covmat = write_covmat(args.covmat_from, info["params"], args.output + ".proposal.covmat")
+        if covmat:
+            options["covmat"] = covmat
     _, sampler = run(info, output=args.output, packages_path=args.packages_path,
                      resume=True, no_mpi=True)
     # A final checkpoint also records convergence or completed burn-in correctly.
